@@ -1,12 +1,19 @@
 # Configuration file for the Sphinx documentation builder.
 
+import re
+from pathlib import Path
+
 # -- Project information -----------------------------------------------------
 
 project = "Cloudbrine Database Codec · zodb-json-codec"
 html_title = project
 copyright = "2024-2026, Klein & Partner KG"  # noqa: A001
 author = "Jens Klein and contributors"
-release = "1.5"
+
+# Cargo.toml is the single source of the version (see RELEASE.md).
+_cargo = (Path(__file__).parent.parent.parent / "Cargo.toml").read_text()
+version = re.search(r'^version = "([^"]+)"', _cargo, re.M).group(1)
+release = version
 
 # -- General configuration ---------------------------------------------------
 
