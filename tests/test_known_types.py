@@ -11,11 +11,33 @@ from datetime import timedelta
 from datetime import timezone
 from decimal import Decimal
 
+import io
 import json
 import pickle
 import pytest
+import pytz
 import uuid
 import zodb_json_codec
+import zoneinfo
+
+
+PYTZ_UTC_TZ = {"pytz": ["UTC"], "name": "UTC"}
+
+
+def roundtrip_via_json(value):
+    data = pickle.dumps(value, protocol=3)
+    return pickle.loads(zodb_json_codec.json_to_pickle(zodb_json_codec.pickle_to_json(data)))
+
+
+def roundtrip_via_dict(value):
+    data = pickle.dumps(value, protocol=3)
+    return pickle.loads(zodb_json_codec.dict_to_pickle(zodb_json_codec.pickle_to_dict(data)))
+
+
+ROUNDTRIPS = [
+    pytest.param(roundtrip_via_json, id="json"),
+    pytest.param(roundtrip_via_dict, id="dict"),
+]
 
 
 class TestDatetime:
@@ -99,27 +121,7 @@ class TestDatetime:
         restored = pickle.loads(zodb_json_codec.json_to_pickle(json_str))
         assert restored == dt
 
-    def test_tz_pytz_utc(self):
-        import pytz
-
-        dt = datetime(2025, 1, 1, tzinfo=pytz.utc)
-        data = pickle.dumps(dt, protocol=3)
-        result = json.loads(zodb_json_codec.pickle_to_json(data))
-        assert result == {"@dt": "2025-01-01T00:00:00+00:00"}
-
-    def test_roundtrip_tz_pytz_utc(self):
-        import pytz
-
-        dt = datetime(2025, 1, 1, tzinfo=pytz.utc)
-        data = pickle.dumps(dt, protocol=3)
-        json_str = zodb_json_codec.pickle_to_json(data)
-        restored = pickle.loads(zodb_json_codec.json_to_pickle(json_str))
-        # pytz.utc roundtrips to stdlib timezone.utc (both represent UTC)
-        assert restored == dt
-
     def test_tz_pytz_named(self):
-        import pytz
-
         tz = pytz.timezone("US/Eastern")
         dt = tz.localize(datetime(2025, 1, 1))
         data = pickle.dumps(dt, protocol=3)
@@ -129,8 +131,6 @@ class TestDatetime:
         assert result["@tz"]["name"] == "US/Eastern"
 
     def test_roundtrip_tz_pytz_named(self):
-        import pytz
-
         tz = pytz.timezone("US/Eastern")
         dt = tz.localize(datetime(2025, 1, 1))
         data = pickle.dumps(dt, protocol=3)
@@ -139,9 +139,7 @@ class TestDatetime:
         assert restored == dt
 
     def test_tz_zoneinfo(self):
-        import zoneinfo
-
-        dt = datetime(2025, 1, 1, tzinfo=zoneinfo.ZoneInfo("US/Eastern"))
+        dt =datetime(2025, 1, 1, tzinfo=zoneinfo.ZoneInfo("US/Eastern"))
         data = pickle.dumps(dt, protocol=3)
         result = json.loads(zodb_json_codec.pickle_to_json(data))
         assert result["@dt"] == "2025-01-01T00:00:00"
@@ -149,9 +147,7 @@ class TestDatetime:
         assert result["@tz"]["zoneinfo"] == "US/Eastern"
 
     def test_roundtrip_tz_zoneinfo(self):
-        import zoneinfo
-
-        dt = datetime(2025, 1, 1, tzinfo=zoneinfo.ZoneInfo("US/Eastern"))
+        dt =datetime(2025, 1, 1, tzinfo=zoneinfo.ZoneInfo("US/Eastern"))
         data = pickle.dumps(dt, protocol=3)
         json_str = zodb_json_codec.pickle_to_json(data)
         restored = pickle.loads(zodb_json_codec.json_to_pickle(json_str))
@@ -214,6 +210,91 @@ class TestTime:
         json_str = zodb_json_codec.pickle_to_json(data)
         restored = pickle.loads(zodb_json_codec.json_to_pickle(json_str))
         assert restored == t
+
+    @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
+    @pytest.mark.parametrize(
+        "tzinfo",
+        [
+            pytest.param(pytz.timezone("Europe/Zurich"), id="pytz"),
+            pytest.param(zoneinfo.ZoneInfo("Europe/Zurich"), id="zoneinfo"),
+        ],
+    )
+    def test_roundtrip_named_tz(self, tzinfo, roundtrip):
+        t = time(12, 30, tzinfo=tzinfo)
+        restored = roundtrip(t)
+        assert isinstance(restored, time), f"came back as {restored!r}"
+        assert restored.tzinfo is tzinfo, f"tzinfo came back as {restored.tzinfo!r}"
+        assert restored == t
+
+
+PYTZ_UTC_VALUES = [
+    pytest.param(
+        datetime(2025, 1, 1, 12, 30, tzinfo=pytz.utc),
+        {"@dt": "2025-01-01T12:30:00+00:00", "@tz": PYTZ_UTC_TZ},
+        id="datetime",
+    ),
+    pytest.param(
+        time(12, 30, tzinfo=pytz.utc),
+        {"@time": "12:30:00+00:00", "@tz": PYTZ_UTC_TZ},
+        id="time",
+    ),
+]
+
+
+class TestPytzUtc:
+    @pytest.mark.parametrize("value, expected", PYTZ_UTC_VALUES)
+    def test_keeps_offset_and_adds_pytz_marker(self, value, expected):
+        data = pickle.dumps(value, protocol=3)
+        assert json.loads(zodb_json_codec.pickle_to_json(data)) == expected
+        assert zodb_json_codec.pickle_to_dict(data) == expected
+
+    @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
+    @pytest.mark.parametrize("value, expected", PYTZ_UTC_VALUES)
+    def test_roundtrip_restores_pytz_utc(self, value, expected, roundtrip):
+        restored = roundtrip(value)
+        assert restored.tzinfo is pytz.utc, f"tzinfo came back as {restored.tzinfo!r}"
+        assert restored == value
+
+    @pytest.mark.parametrize("value, expected", PYTZ_UTC_VALUES)
+    def test_marker_encodes_as_pytz_utc_call(self, value, expected):
+        # pytz.UTC pickles as pytz._UTC(); pytz._p("UTC") would load the same
+        # object, but is not the shape the original pickle had.
+        utc_call = b"cpytz\n_UTC\n)R"
+        from_json = zodb_json_codec.json_to_pickle(json.dumps(expected))
+        from_dict = zodb_json_codec.dict_to_pickle(expected)
+        assert utc_call in from_json, f"no pytz._UTC() call in {from_json!r}"
+        assert utc_call in from_dict, f"no pytz._UTC() call in {from_dict!r}"
+
+    @pytest.mark.parametrize("value, expected", PYTZ_UTC_VALUES)
+    def test_json_is_stable_on_reencode(self, value, expected):
+        data = zodb_json_codec.json_to_pickle(json.dumps(expected))
+        assert json.loads(zodb_json_codec.pickle_to_json(data)) == expected
+
+    @pytest.mark.parametrize(
+        "legacy",
+        [{"@dt": "2025-01-01T12:30:00+00:00"}, {"@time": "12:30:00+00:00"}],
+        ids=["datetime", "time"],
+    )
+    def test_offset_without_marker_still_decodes_to_stdlib_utc(self, legacy):
+        from_json = pickle.loads(zodb_json_codec.json_to_pickle(json.dumps(legacy)))
+        from_dict = pickle.loads(zodb_json_codec.dict_to_pickle(legacy))
+        assert from_json.tzinfo is timezone.utc, f"json path gave {from_json.tzinfo!r}"
+        assert from_dict.tzinfo is timezone.utc, f"dict path gave {from_dict.tzinfo!r}"
+
+    @pytest.mark.parametrize("value, expected", PYTZ_UTC_VALUES)
+    def test_zodb_record_pg_paths(self, value, expected):
+        record = pickle.dumps(("m", "C"), protocol=3) + pickle.dumps({"v": value}, protocol=3)
+        _, _, js, _ = zodb_json_codec.decode_zodb_record_for_pg_json(record)
+        _, _, state, _ = zodb_json_codec.decode_zodb_record_for_pg(record)
+        assert json.loads(js) == {"v": expected}
+        assert state == {"v": expected}
+
+        back = zodb_json_codec.encode_zodb_record({"@cls": ["m", "C"], "@s": state})
+        unpickler = pickle.Unpickler(io.BytesIO(back))
+        unpickler.load()
+        restored = unpickler.load()["v"]
+        assert restored.tzinfo is pytz.utc, f"tzinfo came back as {restored.tzinfo!r}"
+        assert restored == value
 
 
 class TestTimedelta:

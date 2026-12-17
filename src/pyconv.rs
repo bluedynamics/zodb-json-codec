@@ -519,6 +519,7 @@ fn encode_datetime_pyobject(
             }
             Some(known_types::TzInfo::PytzUtc) => {
                 dict.set_item(intern!(py, "@dt"), format!("{iso}+00:00"))?;
+                dict.set_item(intern!(py, "@tz"), pytz_utc_tz_pydict(py)?)?;
                 Ok(Some(dict.into_any().unbind()))
             }
             Some(known_types::TzInfo::Pytz { name, args: tz_args }) => {
@@ -549,6 +550,14 @@ fn encode_datetime_pyobject(
     } else {
         Ok(None)
     }
+}
+
+/// `@tz` dict for `pytz.UTC`: `{"pytz": ["UTC"], "name": "UTC"}`.
+fn pytz_utc_tz_pydict(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
+    let tz_dict = PyDict::new(py);
+    tz_dict.set_item(intern!(py, "pytz"), PyList::new(py, [known_types::PYTZ_UTC_ZONE])?)?;
+    tz_dict.set_item(intern!(py, "name"), known_types::PYTZ_UTC_ZONE)?;
+    Ok(tz_dict)
 }
 
 /// Convert a serde_json::Value (only simple types) to a Py<PyAny>.
@@ -637,6 +646,7 @@ fn encode_time_pyobject(
             }
             Some(known_types::TzInfo::PytzUtc) => {
                 dict.set_item(intern!(py, "@time"), format!("{time_str}+00:00"))?;
+                dict.set_item(intern!(py, "@tz"), pytz_utc_tz_pydict(py)?)?;
                 Ok(Some(dict.into_any().unbind()))
             }
             Some(known_types::TzInfo::Pytz { name, args: tz_args }) => {
@@ -1866,7 +1876,7 @@ fn decode_uuid_from_str(s: &str) -> PyResult<PickleValue> {
 fn decode_tz_from_pyobject(tz_val: &Bound<'_, pyo3::PyAny>) -> PyResult<PickleValue> {
     if let Ok(tz_dict) = tz_val.cast::<PyDict>() {
         let py = tz_dict.py();
-        // pytz: {"pytz": [...args], "name": "US/Eastern"}
+        // pytz: {"pytz": [...args], "name": "US/Eastern"}; ["UTC"] is pytz.UTC
         if let Some(pytz_args) = tz_dict.get_item(intern!(py, "pytz"))? {
             if let Ok(args_list) = pytz_args.cast::<PyList>() {
                 let pickle_args: PyResult<Vec<PickleValue>> = args_list
@@ -1881,17 +1891,7 @@ fn decode_tz_from_pyobject(tz_val: &Bound<'_, pyo3::PyAny>) -> PyResult<PickleVa
                         }
                     })
                     .collect();
-                return Ok(PickleValue::Reduce {
-                    callable: Box::new(PickleValue::Global {
-                        module: "pytz".into(),
-                        name: "_p".into(),
-                    }),
-                    args: Box::new(PickleValue::Tuple(pickle_args?)),
-                    dict_items: None,
-                    list_items: None,
-                    newobj: false,
-                    state: None,
-                });
+                return Ok(known_types::make_pytz_timezone(pickle_args?));
             }
         }
 
@@ -2327,17 +2327,24 @@ fn encode_pydict_to_pickle(
         return Ok(());
     }
 
-    // Check for 2-key @dt+@tz (datetime with named timezone).
-    // Only @dt — the most common multi-key typed marker — to minimize overhead
-    // on the hot path for plain 2-key dicts. Other multi-key typed markers
-    // (@time+@tz) are extremely rare in ZODB data.
+    // Check for 2-key @dt+@tz / @time+@tz (datetime or time with a named
+    // timezone, or with pytz.UTC). Keyed on @tz, so a plain 2-key dict costs
+    // one lookup on this hot path.
     if len == 2 {
-        if let Some(dt_val) = dict.get_item(intern!(py, "@dt"))? {
-            if let Ok(iso) = dt_val.extract::<String>() {
-                let tz_obj = dict.get_item(intern!(py, "@tz"))?;
-                let pv = decode_datetime_from_pyobject(&iso, tz_obj.as_ref(), expand_refs)?;
-                encode_value_into(&pv, buf)?;
-                return Ok(());
+        if let Some(tz_obj) = dict.get_item(intern!(py, "@tz"))? {
+            if let Some(dt_val) = dict.get_item(intern!(py, "@dt"))? {
+                if let Ok(iso) = dt_val.extract::<String>() {
+                    let pv = decode_datetime_from_pyobject(&iso, Some(&tz_obj), expand_refs)?;
+                    encode_value_into(&pv, buf)?;
+                    return Ok(());
+                }
+            }
+            if let Some(time_val) = dict.get_item(intern!(py, "@time"))? {
+                if let Ok(s) = time_val.extract::<String>() {
+                    let pv = decode_time_from_pyobject(&s, Some(&tz_obj), expand_refs)?;
+                    encode_value_into(&pv, buf)?;
+                    return Ok(());
+                }
             }
         }
     }

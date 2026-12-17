@@ -151,7 +151,7 @@ Handles both directions:
   `@fset` markers back to REDUCE patterns.
 
 Full timezone support: naive, fixed-offset (`datetime.timezone`),
-pytz (including named zones with full constructor args), and zoneinfo.
+pytz (`pytz.utc`, and named zones with full constructor args), and zoneinfo.
 
 ### `btrees.rs` -- BTree state handling
 
