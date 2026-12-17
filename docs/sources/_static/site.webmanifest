@@ -2,7 +2,7 @@
     "name": "zodb-json-codec",
     "short_name": "zodb-json-codec",
     "description": "Pickle to JSON transcoder for ZODB, built in Rust with PyO3.",
-    "start_url": "/zodb-json-codec/",
+    "start_url": "/",
     "display": "browser",
     "background_color": "#1a1a2e",
     "theme_color": "#f97316",

@@ -32,6 +32,7 @@ Homepage = "https://github.com/bluedynamics/zodb-json-codec"
 Repository = "https://github.com/bluedynamics/zodb-json-codec"
 Changelog = "https://github.com/bluedynamics/zodb-json-codec/blob/main/CHANGES.md"
 Issues = "https://github.com/bluedynamics/zodb-json-codec/issues"
+Documentation = "https://zodb-json-codec.cloudbrine.org/"
 
 [project.optional-dependencies]
 test = [
