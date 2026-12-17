@@ -119,23 +119,32 @@ Python: `datetime(2025, 6, 15, 12, 30, 45)`
 Fixed-offset timezones are embedded directly in the ISO 8601 string.
 Named timezones (pytz, zoneinfo) use a separate `@tz` key to preserve
 the zone name for exact roundtrip fidelity.
-These two forms are
-mutually exclusive:
+`pytz.utc` carries both: the ISO string keeps its `+00:00`, and `@tz`
+marks it as pytz.
+When `@tz` is present, it decides the timezone and an offset in the
+ISO string is not used:
 
 | Timezone Source | JSON Form |
 |---|---|
-| Naive (no tz) | `{"@dt:" "2025-01-01T00:00:00"}` |
-| `datetime.timezone.utc` | `{"@dt:" "2025-01-01T00:00:00+00:00"}` |
-| `datetime.timezone(offset)` | `{"@dt:" "2025-01-01T00:00:00+05:30"}` |
-| `pytz.utc` | `{"@dt:" "2025-01-01T00:00:00+00:00"}` |
-| `pytz.timezone("US/Eastern")` | `{"@dt:" "...," "@tz:" {"name:" "US/Eastern," "pytz:" [...]}}` |
-| `zoneinfo.ZoneInfo("US/Eastern")` | `{"@dt:" "...," "@tz:" {"zoneinfo:" "US/Eastern"}}` |
+| Naive (no tz) | `{"@dt": "2025-01-01T00:00:00"}` |
+| `datetime.timezone.utc` | `{"@dt": "2025-01-01T00:00:00+00:00"}` |
+| `datetime.timezone(offset)` | `{"@dt": "2025-01-01T00:00:00+05:30"}` |
+| `pytz.utc` | `{"@dt": "2025-01-01T00:00:00+00:00", "@tz": {"name": "UTC", "pytz": ["UTC"]}}` |
+| `pytz.timezone("US/Eastern")` | `{"@dt": "...", "@tz": {"name": "US/Eastern", "pytz": [...]}}` |
+| `zoneinfo.ZoneInfo("US/Eastern")` | `{"@dt": "...", "@tz": {"zoneinfo": "US/Eastern"}}` |
 
 For pytz named timezones, the `@tz.pytz` array preserves the full
 constructor arguments (name, UTC offset in seconds, DST offset,
 abbreviation) for exact roundtrip fidelity.
+For `pytz.utc` the array is just `["UTC"]`, which decodes to `pytz.utc`
+itself.
 For zoneinfo, only the zone
 key is needed.
+
+Before 1.8.0, `pytz.utc` was written as a plain `+00:00` offset, like
+`datetime.timezone.utc`.
+JSON stored by those releases still decodes to `datetime.timezone.utc`:
+the marker that it was pytz is not in it.
 
 ### `@date` -- datetime.date
 
@@ -158,6 +167,9 @@ Microseconds are included only when non-zero.
 ```
 
 Python: `time(12, 30, 45)`
+
+Timezone-aware times follow the same rules as `@dt`: a fixed offset in
+the string, or a separate `@tz` key for pytz and zoneinfo zones.
 
 ### `@td` -- datetime.timedelta
 
