@@ -2,6 +2,10 @@
 
 ## 1.7.1 (unreleased)
 
+- `dict_to_pickle` and `encode_zodb_record` encode a `time` with a pytz or
+  zoneinfo zone (`{"@time": ..., "@tz": ...}`) as a `time`; they used to
+  write it as a plain dict. The JSON readers were not affected [#70]
+
 - CI tests Python 3.15 against the final release instead of allowing
   pre-releases. 3.15 support and wheels shipped in 1.7.0.
 - The `test` extra installs `tzdata`, so the `zoneinfo` tests no longer
