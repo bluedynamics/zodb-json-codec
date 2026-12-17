@@ -1,5 +1,6 @@
 # Projects and products
 Plone
+Cloudbrine
 ZODB
 PostgreSQL
 Zope

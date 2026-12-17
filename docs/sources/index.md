@@ -1,6 +1,8 @@
-# zodb-json-codec
+# Cloudbrine Database Codec
 
 <!-- diataxis: landing -->
+
+`zodb-json-codec` is part of [Cloudbrine](https://cloudbrine.org/).
 
 ```{image} _static/logo-400.png
 :alt: zodb-json-codec logo
