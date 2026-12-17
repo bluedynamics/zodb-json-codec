@@ -11,7 +11,7 @@ JSONB storage backend for ZODB.
 
 - Round-trip safe: encode to JSON and back yields a pickle that unpickles to an
   equal object (the bytes differ: memo puts are dropped and the header is
-  rewritten; see the [format reference](https://bluedynamics.github.io/zodb-json-codec/reference/json-format/))
+  rewritten; see the [format reference](https://zodb-json-codec.cloudbrine.org/reference/json-format.html))
 - Human-readable JSON with compact type markers (`@dt`, `@ref`, `@t`, ...)
 - JSONB-queryable output for PostgreSQL
 - Faster than CPython's C pickle extension on most operations
@@ -25,7 +25,7 @@ pip install zodb-json-codec
 ```
 
 For building from source, see the
-[documentation](https://bluedynamics.github.io/zodb-json-codec/how-to/build-from-source.html).
+[documentation](https://zodb-json-codec.cloudbrine.org/how-to/build-from-source.html).
 
 ## Quick Example
 
@@ -45,12 +45,12 @@ pickle_bytes = zodb_json_codec.json_to_pickle(json_str)
 ## Documentation
 
 Full documentation is available at
-**https://bluedynamics.github.io/zodb-json-codec/**
+**https://zodb-json-codec.cloudbrine.org/**
 
-- [Tutorials](https://bluedynamics.github.io/zodb-json-codec/tutorials/) — Getting started, working with ZODB records
-- [How-To Guides](https://bluedynamics.github.io/zodb-json-codec/how-to/) — Install, integrate, benchmark, build from source
-- [Reference](https://bluedynamics.github.io/zodb-json-codec/reference/) — Python API, JSON format, BTree format, project structure
-- [Explanation](https://bluedynamics.github.io/zodb-json-codec/explanation/) — Architecture, performance, optimization journal, security
+- [Tutorials](https://zodb-json-codec.cloudbrine.org/tutorials/) — Getting started, working with ZODB records
+- [How-To Guides](https://zodb-json-codec.cloudbrine.org/how-to/) — Install, integrate, benchmark, build from source
+- [Reference](https://zodb-json-codec.cloudbrine.org/reference/) — Python API, JSON format, BTree format, project structure
+- [Explanation](https://zodb-json-codec.cloudbrine.org/explanation/) — Architecture, performance, optimization journal, security
 
 ## Source Code and Contributions
 

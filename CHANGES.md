@@ -7,6 +7,9 @@
 - The `test` extra installs `tzdata`, so the `zoneinfo` tests no longer
   depend on the time zone database of the machine. The CI runner lacks the
   `US/Eastern` zone, which failed two tests.
+- The documentation moved to https://zodb-json-codec.cloudbrine.org/.
+  Old addresses redirect there.
+  The pages no longer load fonts or scripts from other servers.
 
 ## 1.7.0 (2026-10-01)
 
