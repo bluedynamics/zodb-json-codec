@@ -2327,17 +2327,24 @@ fn encode_pydict_to_pickle(
         return Ok(());
     }
 
-    // Check for 2-key @dt+@tz (datetime with named timezone).
-    // Only @dt — the most common multi-key typed marker — to minimize overhead
-    // on the hot path for plain 2-key dicts. Other multi-key typed markers
-    // (@time+@tz) are extremely rare in ZODB data.
+    // Check for 2-key @dt+@tz / @time+@tz (datetime or time with a named
+    // timezone). Keyed on @tz, so a plain 2-key dict costs one lookup on
+    // this hot path.
     if len == 2 {
-        if let Some(dt_val) = dict.get_item(intern!(py, "@dt"))? {
-            if let Ok(iso) = dt_val.extract::<String>() {
-                let tz_obj = dict.get_item(intern!(py, "@tz"))?;
-                let pv = decode_datetime_from_pyobject(&iso, tz_obj.as_ref(), expand_refs)?;
-                encode_value_into(&pv, buf)?;
-                return Ok(());
+        if let Some(tz_obj) = dict.get_item(intern!(py, "@tz"))? {
+            if let Some(dt_val) = dict.get_item(intern!(py, "@dt"))? {
+                if let Ok(iso) = dt_val.extract::<String>() {
+                    let pv = decode_datetime_from_pyobject(&iso, Some(&tz_obj), expand_refs)?;
+                    encode_value_into(&pv, buf)?;
+                    return Ok(());
+                }
+            }
+            if let Some(time_val) = dict.get_item(intern!(py, "@time"))? {
+                if let Ok(s) = time_val.extract::<String>() {
+                    let pv = decode_time_from_pyobject(&s, Some(&tz_obj), expand_refs)?;
+                    encode_value_into(&pv, buf)?;
+                    return Ok(());
+                }
             }
         }
     }
