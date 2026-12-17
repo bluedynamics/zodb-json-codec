@@ -1,6 +1,17 @@
 # Changelog
 
-## 1.7.1 (unreleased)
+## 1.8.0 (unreleased)
+
+- `pytz.utc` on a `datetime` or `time` round-trips as `pytz.utc`; it used to
+  come back as `datetime.timezone.utc`, which compares equal but has no
+  `.zone`, `.localize()` or `.normalize()`. The JSON keeps the `+00:00` in
+  the `@dt`/`@time` string, so queries on it are unaffected, and adds
+  `"@tz": {"pytz": ["UTC"], "name": "UTC"}`, which encodes back to
+  `pytz._UTC()`. 1.7.0 reads the new `@dt` form as `pytz.utc` as well, and
+  the new `@time` form only through its JSON readers (#70). JSON written by
+  earlier releases has no such marker and still decodes to
+  `datetime.timezone.utc`: to get `pytz.utc` back in already converted
+  records, convert them again from the source pickles [#67]
 
 - `dict_to_pickle` and `encode_zodb_record` encode a `time` with a pytz or
   zoneinfo zone (`{"@time": ..., "@tz": ...}`) as a `time`; they used to

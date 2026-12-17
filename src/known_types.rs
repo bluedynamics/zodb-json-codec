@@ -145,11 +145,13 @@ fn write_datetime(
                 Ok(true)
             }
             Some(TzInfo::PytzUtc) => {
+                // {"@dt": "iso+00:00", "@tz": {"pytz": ["UTC"], "name": "UTC"}}
                 w.begin_object();
                 w.write_key_literal("@dt");
                 w.write_raw("\"");
                 w.write_raw(&iso);
                 w.write_raw("+00:00\"");
+                w.write_raw(PYTZ_UTC_TZ_MEMBER);
                 w.end_object();
                 Ok(true)
             }
@@ -275,6 +277,7 @@ fn write_time(
                 w.write_raw("\"");
                 w.write_raw(&time_str);
                 w.write_raw("+00:00\"");
+                w.write_raw(PYTZ_UTC_TZ_MEMBER);
                 w.end_object();
                 Ok(true)
             }
@@ -688,6 +691,21 @@ pub enum TzInfo {
     ZoneInfo(String),
 }
 
+/// Zone name that marks `pytz.UTC` in `@tz`.
+///
+/// `pytz.UTC` is written in the named-zone form `{"pytz": ["UTC"], "name": "UTC"}`
+/// next to an ISO string that keeps its `+00:00`. Readers that know only
+/// `pytz._p` still load `pytz.UTC` from it (`pytz._p("UTC") is pytz.UTC`).
+pub const PYTZ_UTC_ZONE: &str = "UTC";
+
+/// The `@tz` member the streaming writer appends for `pytz.UTC`.
+const PYTZ_UTC_TZ_MEMBER: &str = r#","@tz":{"pytz":["UTC"],"name":"UTC"}"#;
+
+/// `@tz` value for `pytz.UTC`.
+fn pytz_utc_tz_json() -> Value {
+    json!({"pytz": [PYTZ_UTC_ZONE], "name": PYTZ_UTC_ZONE})
+}
+
 pub fn format_offset(total_seconds: i64) -> String {
     let sign = if total_seconds >= 0 { '+' } else { '-' };
     let abs_secs = total_seconds.unsigned_abs();
@@ -729,9 +747,9 @@ fn try_encode_datetime(
                 let offset = format_offset(secs);
                 Ok(Some(json!({"@dt": format!("{iso}{offset}")})))
             }
-            Some(TzInfo::PytzUtc) => {
-                Ok(Some(json!({"@dt": format!("{iso}+00:00")})))
-            }
+            Some(TzInfo::PytzUtc) => Ok(Some(
+                json!({"@dt": format!("{iso}+00:00"), "@tz": pytz_utc_tz_json()}),
+            )),
             Some(TzInfo::Pytz { name, args }) => {
                 Ok(Some(json!({"@dt": iso, "@tz": {"pytz": args, "name": name}})))
             }
@@ -819,9 +837,9 @@ fn try_encode_time(
                 let offset = format_offset(secs);
                 Ok(Some(json!({"@time": format!("{time_str}{offset}")})))
             }
-            Some(TzInfo::PytzUtc) => {
-                Ok(Some(json!({"@time": format!("{time_str}+00:00")})))
-            }
+            Some(TzInfo::PytzUtc) => Ok(Some(
+                json!({"@time": format!("{time_str}+00:00"), "@tz": pytz_utc_tz_json()}),
+            )),
             Some(TzInfo::Pytz { name, args }) => {
                 Ok(Some(json!({"@time": time_str, "@tz": {"pytz": args, "name": name}})))
             }
@@ -1337,11 +1355,30 @@ pub fn make_stdlib_timezone(offset_seconds: i64) -> PickleValue {
     }
 }
 
+/// The pickle form of a pytz zone from its `@tz` `pytz` args:
+/// `pytz._UTC()` for `["UTC"]`, the form `pytz.UTC` pickles to,
+/// `pytz._p(args...)` for every other zone.
+pub fn make_pytz_timezone(args: Vec<PickleValue>) -> PickleValue {
+    let is_utc = matches!(args.as_slice(), [PickleValue::String(zone)] if zone == PYTZ_UTC_ZONE);
+    let (name, args) = if is_utc { ("_UTC", Vec::new()) } else { ("_p", args) };
+    PickleValue::Reduce {
+        callable: Box::new(PickleValue::Global {
+            module: "pytz".into(),
+            name: name.into(),
+        }),
+        args: Box::new(PickleValue::Tuple(args)),
+        dict_items: None,
+        list_items: None,
+        newobj: false,
+        state: None,
+    }
+}
+
 /// Decode @tz JSON back to a timezone PickleValue.
 fn decode_tz_json(tz_json: &Value) -> Result<PickleValue, CodecError> {
     if let Value::Object(map) = tz_json {
         if let Some(pytz_args) = map.get("pytz") {
-            // Reconstruct pytz._p(args...)
+            // Reconstruct pytz._p(args...), or pytz._UTC() for ["UTC"]
             let args = pytz_args
                 .as_array()
                 .ok_or_else(|| CodecError::InvalidData("pytz tz args must be array".into()))?;
@@ -1361,17 +1398,7 @@ fn decode_tz_json(tz_json: &Value) -> Result<PickleValue, CodecError> {
                 })
                 .collect::<Result<_, _>>()?;
 
-            return Ok(PickleValue::Reduce {
-                callable: Box::new(PickleValue::Global {
-                    module: "pytz".into(),
-                    name: "_p".into(),
-                }),
-                args: Box::new(PickleValue::Tuple(pickle_args)),
-                dict_items: None,
-                list_items: None,
-                newobj: false,
-                state: None,
-            });
+            return Ok(make_pytz_timezone(pickle_args));
         }
 
         if let Some(Value::String(key)) = map.get("zoneinfo") {
@@ -1531,7 +1558,10 @@ mod tests {
             PickleValue::Tuple(vec![PickleValue::Bytes(bytes), tz]),
         );
         let json = pickle_value_to_json(&reduce).unwrap();
-        assert_eq!(json, json!({"@dt": "2025-01-01T00:00:00+00:00"}));
+        assert_eq!(
+            json,
+            json!({"@dt": "2025-01-01T00:00:00+00:00", "@tz": {"pytz": ["UTC"], "name": "UTC"}})
+        );
     }
 
     #[test]
@@ -1602,6 +1632,22 @@ mod tests {
         );
         let json = pickle_value_to_json(&reduce).unwrap();
         assert_eq!(json, json!({"@time": "12:30:45.500000"}));
+    }
+
+    #[test]
+    fn test_time_with_pytz_utc() {
+        let bytes = vec![12, 30, 45, 0, 0, 0];
+        let tz = make_reduce("pytz", "_UTC", PickleValue::Tuple(vec![]));
+        let reduce = make_reduce(
+            "datetime",
+            "time",
+            PickleValue::Tuple(vec![PickleValue::Bytes(bytes), tz]),
+        );
+        let json = pickle_value_to_json(&reduce).unwrap();
+        assert_eq!(
+            json,
+            json!({"@time": "12:30:45+00:00", "@tz": {"pytz": ["UTC"], "name": "UTC"}})
+        );
     }
 
     // -- timedelta --
@@ -1706,6 +1752,44 @@ mod tests {
         let pv = crate::json::json_to_pickle_value(&json).unwrap();
         let json2 = pickle_value_to_json(&pv).unwrap();
         assert_eq!(json, json2);
+    }
+
+    #[test]
+    fn test_roundtrip_datetime_pytz_utc() {
+        let json = json!({"@dt": "2025-01-01T00:00:00+00:00", "@tz": {"pytz": ["UTC"], "name": "UTC"}});
+        let pv = crate::json::json_to_pickle_value(&json).unwrap();
+        let json2 = pickle_value_to_json(&pv).unwrap();
+        assert_eq!(json, json2);
+    }
+
+    #[test]
+    fn test_roundtrip_time_pytz_utc() {
+        let json = json!({"@time": "12:30:45+00:00", "@tz": {"pytz": ["UTC"], "name": "UTC"}});
+        let pv = crate::json::json_to_pickle_value(&json).unwrap();
+        let json2 = pickle_value_to_json(&pv).unwrap();
+        assert_eq!(json, json2);
+    }
+
+    #[test]
+    fn test_make_pytz_timezone_utc_is_utc_call() {
+        let tz = make_pytz_timezone(vec![PickleValue::String("UTC".into())]);
+        assert_eq!(tz, make_reduce("pytz", "_UTC", PickleValue::Tuple(vec![])));
+    }
+
+    #[test]
+    fn test_make_pytz_timezone_other_zones_use_p() {
+        for args in [
+            vec![PickleValue::String("Etc/UTC".into())],
+            vec![
+                PickleValue::String("UTC".into()),
+                PickleValue::Int(0),
+                PickleValue::Int(0),
+                PickleValue::String("UTC".into()),
+            ],
+        ] {
+            let tz = make_pytz_timezone(args.clone());
+            assert_eq!(tz, make_reduce("pytz", "_p", PickleValue::Tuple(args)));
+        }
     }
 
     #[test]

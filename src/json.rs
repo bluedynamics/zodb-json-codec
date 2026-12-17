@@ -1646,6 +1646,39 @@ mod tests {
     }
 
     #[test]
+    fn test_direct_time_pytz_utc() {
+        let bytes = vec![12, 30, 45, 0, 0, 0];
+        let tz = make_reduce("pytz", "_UTC", PickleValue::Tuple(vec![]));
+        let val = make_reduce(
+            "datetime",
+            "time",
+            PickleValue::Tuple(vec![PickleValue::Bytes(bytes), tz]),
+        );
+        assert_pg_paths_match(&val, "", "");
+    }
+
+    #[test]
+    fn test_direct_time_pytz_named() {
+        let bytes = vec![12, 30, 45, 0, 0, 0];
+        let tz = make_reduce(
+            "pytz",
+            "_p",
+            PickleValue::Tuple(vec![
+                PickleValue::String("Europe/Zurich".into()),
+                PickleValue::Int(3600),
+                PickleValue::Int(0),
+                PickleValue::String("CET".into()),
+            ]),
+        );
+        let val = make_reduce(
+            "datetime",
+            "time",
+            PickleValue::Tuple(vec![PickleValue::Bytes(bytes), tz]),
+        );
+        assert_pg_paths_match(&val, "", "");
+    }
+
+    #[test]
     fn test_direct_time_with_offset() {
         let bytes = vec![12, 30, 45, 0, 0, 0];
         let tz = make_reduce(
