@@ -2,7 +2,8 @@
 
 # -- Project information -----------------------------------------------------
 
-project = "zodb-json-codec"
+project = "Cloudbrine Database Codec · zodb-json-codec"
+html_title = project
 copyright = "2024-2026, Klein & Partner KG"  # noqa: A001
 author = "Jens Klein and contributors"
 release = "1.5"

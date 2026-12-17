@@ -1,5 +1,7 @@
 # zodb-json-codec
 
+**Cloudbrine Database Codec**, part of [Cloudbrine](https://cloudbrine.org/)
+
 Fast pickle-to-JSON transcoder for ZODB, implemented in Rust via PyO3.
 
 Converts ZODB pickle records into human-readable, JSONB-queryable JSON

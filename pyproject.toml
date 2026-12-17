@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "zodb-json-codec"
 dynamic = ["version"]
-description = "Fast pickle to JSON transcoder for ZODB, implemented in Rust"
+description = "Cloudbrine Database Codec: Fast pickle to JSON transcoder for ZODB, implemented in Rust"
 requires-python = ">=3.12"
 license = "MIT"
 readme = "README.md"

@@ -10,6 +10,8 @@
 - The documentation moved to https://zodb-json-codec.cloudbrine.org/.
   Old addresses redirect there.
   The pages no longer load fonts or scripts from other servers.
+- The documentation, the README and the package description carry the product name Cloudbrine Database Codec.
+  The package name stays `zodb-json-codec`.
 
 ## 1.7.0 (2026-10-01)
 
