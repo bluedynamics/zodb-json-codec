@@ -4,6 +4,9 @@
 
 - CI tests Python 3.15 against the final release instead of allowing
   pre-releases. 3.15 support and wheels shipped in 1.7.0.
+- The `test` extra installs `tzdata`, so the `zoneinfo` tests no longer
+  depend on the time zone database of the machine. The CI runner lacks the
+  `US/Eastern` zone, which failed two tests.
 
 ## 1.7.0 (2026-10-01)
 
