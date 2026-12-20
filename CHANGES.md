@@ -1,6 +1,23 @@
 # Changelog
 
-## 1.7.1 (unreleased)
+## 1.8.0 (unreleased)
+
+- `pytz.utc` on a `datetime` or `time` round-trips as `pytz.utc`; it used to
+  come back as `datetime.timezone.utc`, which compares equal but has no
+  `.zone`, `.localize()` or `.normalize()`. The JSON keeps the `+00:00` in
+  the `@dt`/`@time` string and adds `"@tz": {"pytz": ["UTC"], "name": "UTC"}`,
+  which encodes back to `pytz._UTC()` [#67]
+
+  - Queries: `->>'@dt'` and `@>` containment work as before. Comparing or
+    grouping by the whole marker object (`state->'start'`) does not: the same
+    instant has no `@tz` in rows written by earlier releases.
+  - Existing rows: JSON written by earlier releases has no marker and still
+    decodes to `datetime.timezone.utc`. Convert such records again from the
+    source pickles, or, where there are none, let the application set
+    `pytz.utc` on the fields it knows to need it.
+  - Downgrade: 1.7.0 reads the new `@dt` form as `pytz.utc`, but its
+    `dict_to_pickle` and `encode_zodb_record` turn the new `@time` form into a
+    plain dict, see [#70].
 
 - `dict_to_pickle` and `encode_zodb_record` encode a `time` with a pytz or
   zoneinfo zone (`{"@time": ..., "@tz": ...}`) as a `time`; they used to
