@@ -30,4 +30,10 @@ itoa = "1"
 # static TLS block") once other modules have used it up.
 # Pinned exactly: the mimalloc v2 to v3 switch happened inside the 0.1 series and the
 # two differ in speed and purge behaviour; bump deliberately, with a benchmark.
-mimalloc = { version = "=0.1.52", default-features = false, features = ["local_dynamic_tls"] }
+mimalloc = { version = "=0.1.52", default-features = false, features = ["local_dynamic_tls"], optional = true }
+
+[features]
+# mimalloc as the Rust global allocator. Every build keeps it except the macOS PGO
+# profiling build, whose instrumented binary crashes at exit with it (#79).
+default = ["mimalloc"]
+mimalloc = ["dep:mimalloc"]

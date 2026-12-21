@@ -23,6 +23,7 @@ use crate::json::{json_to_pickle_value, pickle_value_to_json};
 /// mimalloc serves the Rust-side allocations (decode AST, buffers, strings);
 /// Python objects keep using pymalloc. Decode is allocation-bound, so the
 /// allocator is a large part of its cost (see docs/explanation/performance.md).
+#[cfg(feature = "mimalloc")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
