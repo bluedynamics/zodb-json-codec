@@ -1190,108 +1190,10 @@ fn pydict_to_pickle_value(
         }
     }
 
-    // Known type markers: @dt (+@tz), @date, @time (+@tz), @td, @dec, @uuid
-    if let Some(pv) = try_typed_pydict_to_pickle_value(dict, expand_refs)? {
+    // Known types with a second key: @dt or @time with @tz. Any other
+    // multi-key dict is a plain dict, whatever its keys (#74).
+    if let Some(pv) = try_zoned_pydict_to_pickle_value(dict, expand_refs)? {
         return Ok(pv);
-    }
-
-    // Remaining markers (rare in multi-key context)
-
-    // @t — Tuple
-    if let Some(v) = dict.get_item(intern!(py, "@t"))? {
-        if let Ok(list) = v.cast::<PyList>() {
-            let items: PyResult<Vec<PickleValue>> = list
-                .iter()
-                .map(|item| pyobject_to_pickle_value(&item, expand_refs))
-                .collect();
-            return Ok(PickleValue::Tuple(items?));
-        }
-    }
-
-    // @b — Bytes
-    if let Some(v) = dict.get_item(intern!(py, "@b"))? {
-        if let Ok(s) = v.extract::<String>() {
-            let bytes = BASE64
-                .decode(&s)
-                .map_err(|e| CodecError::Json(format!("base64 decode: {e}")))?;
-            return Ok(PickleValue::Bytes(bytes));
-        }
-    }
-
-    // @bi — BigInt
-    if let Some(v) = dict.get_item(intern!(py, "@bi"))? {
-        if let Ok(s) = v.extract::<String>() {
-            let bi: num_bigint::BigInt = s
-                .parse()
-                .map_err(|e| CodecError::Json(format!("bigint parse: {e}")))?;
-            return Ok(PickleValue::BigInt(bi));
-        }
-    }
-
-    // @d — Dict with non-string keys
-    if let Some(v) = dict.get_item(intern!(py, "@d"))? {
-        if let Ok(list) = v.cast::<PyList>() {
-            let mut pairs = Vec::with_capacity(list.len());
-            for pair_obj in list.iter() {
-                if let Ok(pair_list) = pair_obj.cast::<PyList>() {
-                    if pair_list.len() == 2 {
-                        let k = pyobject_to_pickle_value(&pair_list.get_item(0)?, expand_refs)?;
-                        let v = pyobject_to_pickle_value(&pair_list.get_item(1)?, expand_refs)?;
-                        pairs.push((k, v));
-                    }
-                }
-            }
-            return Ok(PickleValue::Dict(pairs));
-        }
-    }
-
-    // @set — Set
-    if let Some(v) = dict.get_item(intern!(py, "@set"))? {
-        if let Ok(list) = v.cast::<PyList>() {
-            let items: PyResult<Vec<PickleValue>> = list
-                .iter()
-                .map(|item| pyobject_to_pickle_value(&item, expand_refs))
-                .collect();
-            return Ok(PickleValue::Set(items?));
-        }
-    }
-
-    // @fset — FrozenSet
-    if let Some(v) = dict.get_item(intern!(py, "@fset"))? {
-        if let Ok(list) = v.cast::<PyList>() {
-            let items: PyResult<Vec<PickleValue>> = list
-                .iter()
-                .map(|item| pyobject_to_pickle_value(&item, expand_refs))
-                .collect();
-            return Ok(PickleValue::FrozenSet(items?));
-        }
-    }
-
-    // @ref — Persistent reference
-    if let Some(v) = dict.get_item(intern!(py, "@ref"))? {
-        if expand_refs {
-            return expand_compact_ref(&v);
-        } else {
-            let inner = pyobject_to_pickle_value(&v, expand_refs)?;
-            return Ok(PickleValue::PersistentRef(Box::new(inner)));
-        }
-    }
-
-    // @pkl — Raw pickle
-    if let Some(v) = dict.get_item(intern!(py, "@pkl"))? {
-        if let Ok(s) = v.extract::<String>() {
-            let bytes = BASE64
-                .decode(&s)
-                .map_err(|e| CodecError::Json(format!("base64 decode: {e}")))?;
-            return Ok(PickleValue::RawPickle(bytes));
-        }
-    }
-
-    // @reduce — Generic reduce
-    if let Some(v) = dict.get_item(intern!(py, "@reduce"))? {
-        if let Ok(reduce_dict) = v.cast::<PyDict>() {
-            return reduce_dict_to_pickle_value(py, reduce_dict, expand_refs);
-        }
     }
 
     // Fallback: regular dict with string keys
@@ -1657,85 +1559,30 @@ fn expand_compact_ref(ref_val: &Bound<'_, pyo3::PyAny>) -> PyResult<PickleValue>
 // Reverse: known type markers → PickleValue
 // ---------------------------------------------------------------------------
 
-fn try_typed_pydict_to_pickle_value(
+/// `{"@dt": str, "@tz": ...}` or `{"@time": str, "@tz": ...}`, the only known
+/// types with a second key. `None` for any other dict, which is a plain dict
+/// (#74). Looks up `@tz` first, so a plain two-key dict costs one lookup.
+fn try_zoned_pydict_to_pickle_value(
     dict: &Bound<'_, PyDict>,
     expand_refs: bool,
 ) -> PyResult<Option<PickleValue>> {
+    if dict.len() != 2 {
+        return Ok(None);
+    }
     let py = dict.py();
-
-    // @dt — datetime
-    if let Some(v) = dict.get_item(intern!(py, "@dt"))? {
-        if let Ok(iso) = v.extract::<String>() {
-            let tz_obj = dict.get_item(intern!(py, "@tz"))?;
-            return decode_datetime_from_pyobject(&iso, tz_obj.as_ref(), expand_refs).map(Some);
+    let Some(tz_obj) = dict.get_item(intern!(py, "@tz"))? else {
+        return Ok(None);
+    };
+    if let Some(dt_val) = dict.get_item(intern!(py, "@dt"))? {
+        if let Ok(iso) = dt_val.extract::<String>() {
+            return decode_datetime_from_pyobject(&iso, Some(&tz_obj), expand_refs).map(Some);
         }
     }
-
-    // @date — date
-    if let Some(v) = dict.get_item(intern!(py, "@date"))? {
-        if let Ok(s) = v.extract::<String>() {
-            return decode_date_from_str(&s).map(Some);
+    if let Some(time_val) = dict.get_item(intern!(py, "@time"))? {
+        if let Ok(s) = time_val.extract::<String>() {
+            return decode_time_from_pyobject(&s, Some(&tz_obj), expand_refs).map(Some);
         }
     }
-
-    // @time — time
-    if let Some(v) = dict.get_item(intern!(py, "@time"))? {
-        if let Ok(s) = v.extract::<String>() {
-            let tz_obj = dict.get_item(intern!(py, "@tz"))?;
-            return decode_time_from_pyobject(&s, tz_obj.as_ref(), expand_refs).map(Some);
-        }
-    }
-
-    // @td — timedelta
-    if let Some(v) = dict.get_item(intern!(py, "@td"))? {
-        if let Ok(list) = v.cast::<PyList>() {
-            if list.len() == 3 {
-                let days: i64 = list.get_item(0)?.extract()?;
-                let secs: i64 = list.get_item(1)?.extract()?;
-                let us: i64 = list.get_item(2)?.extract()?;
-                return Ok(Some(PickleValue::Reduce {
-                    callable: Box::new(PickleValue::Global {
-                        module: "datetime".into(),
-                        name: "timedelta".into(),
-                    }),
-                    args: Box::new(PickleValue::Tuple(vec![
-                        PickleValue::Int(days),
-                        PickleValue::Int(secs),
-                        PickleValue::Int(us),
-                    ])),
-                    dict_items: None,
-                    list_items: None,
-                    newobj: false,
-                    state: None,
-                }));
-            }
-        }
-    }
-
-    // @dec — Decimal
-    if let Some(v) = dict.get_item(intern!(py, "@dec"))? {
-        if let Ok(s) = v.extract::<String>() {
-            return Ok(Some(PickleValue::Reduce {
-                callable: Box::new(PickleValue::Global {
-                    module: "decimal".into(),
-                    name: "Decimal".into(),
-                }),
-                args: Box::new(PickleValue::Tuple(vec![PickleValue::String(s)])),
-                dict_items: None,
-                list_items: None,
-                newobj: false,
-                state: None,
-            }));
-        }
-    }
-
-    // @uuid — UUID
-    if let Some(v) = dict.get_item(intern!(py, "@uuid"))? {
-        if let Ok(s) = v.extract::<String>() {
-            return decode_uuid_from_str(&s).map(Some);
-        }
-    }
-
     Ok(None)
 }
 
@@ -2327,25 +2174,13 @@ fn encode_pydict_to_pickle(
         return Ok(());
     }
 
-    // Check for 2-key @dt+@tz / @time+@tz (datetime or time with a named
-    // timezone, or with pytz.UTC). Keyed on @tz, so a plain 2-key dict costs
-    // one lookup on this hot path.
+    // 2-key @dt+@tz / @time+@tz (datetime or time with a named timezone, or
+    // with pytz.UTC). Keyed on @tz, so a plain 2-key dict costs one lookup on
+    // this hot path.
     if len == 2 {
-        if let Some(tz_obj) = dict.get_item(intern!(py, "@tz"))? {
-            if let Some(dt_val) = dict.get_item(intern!(py, "@dt"))? {
-                if let Ok(iso) = dt_val.extract::<String>() {
-                    let pv = decode_datetime_from_pyobject(&iso, Some(&tz_obj), expand_refs)?;
-                    encode_value_into(&pv, buf)?;
-                    return Ok(());
-                }
-            }
-            if let Some(time_val) = dict.get_item(intern!(py, "@time"))? {
-                if let Ok(s) = time_val.extract::<String>() {
-                    let pv = decode_time_from_pyobject(&s, Some(&tz_obj), expand_refs)?;
-                    encode_value_into(&pv, buf)?;
-                    return Ok(());
-                }
-            }
+        if let Some(pv) = try_zoned_pydict_to_pickle_value(dict, expand_refs)? {
+            encode_value_into(&pv, buf)?;
+            return Ok(());
         }
     }
 

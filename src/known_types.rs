@@ -520,6 +520,9 @@ fn write_serde_value(w: &mut JsonWriter, val: &Value) {
 
 /// Try to convert typed JSON markers back to PickleValue.
 /// Returns Ok(None) if no known marker is found.
+/// The known type a one-key JSON object stands for (`@dt`, `@date`, `@time`,
+/// `@td`, `@dec`, `@uuid`). Two-key objects with `@tz` go through
+/// [`try_zoned_json_to_pickle_value`].
 pub fn try_typed_json_to_pickle_value(
     map: &Map<String, Value>,
     from_json: &dyn Fn(&Value) -> Result<PickleValue, CodecError>,
@@ -541,6 +544,28 @@ pub fn try_typed_json_to_pickle_value(
     }
     if let Some(v) = map.get("@uuid") {
         return try_decode_uuid(v).map(Some);
+    }
+    Ok(None)
+}
+
+/// `{"@dt": str, "@tz": ...}` or `{"@time": str, "@tz": ...}`, the only known
+/// types with a second key. `None` for any other object, which is a plain dict
+/// (#74).
+pub fn try_zoned_json_to_pickle_value(
+    map: &Map<String, Value>,
+    from_json: &dyn Fn(&Value) -> Result<PickleValue, CodecError>,
+) -> Result<Option<PickleValue>, CodecError> {
+    if map.len() != 2 {
+        return Ok(None);
+    }
+    let Some(tz) = map.get("@tz") else {
+        return Ok(None);
+    };
+    if let Some(v @ Value::String(_)) = map.get("@dt") {
+        return try_decode_datetime(v, Some(tz), from_json).map(Some);
+    }
+    if let Some(v @ Value::String(_)) = map.get("@time") {
+        return try_decode_time(v, Some(tz)).map(Some);
     }
     Ok(None)
 }
