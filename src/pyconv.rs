@@ -1625,18 +1625,7 @@ fn decode_datetime_from_pyobject(
 }
 
 fn decode_date_from_str(s: &str) -> PyResult<PickleValue> {
-    if s.len() < 10 {
-        return Err(CodecError::InvalidData(format!("invalid date: {s}")).into());
-    }
-    let year: u16 = s[0..4]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("invalid year: {s}")))?;
-    let month: u8 = s[5..7]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("invalid month: {s}")))?;
-    let day: u8 = s[8..10]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("invalid day: {s}")))?;
+    let (year, month, day) = known_types::parse_iso_date(s)?;
     let bytes = vec![(year >> 8) as u8, (year & 0xff) as u8, month, day];
     Ok(PickleValue::Reduce {
         callable: Box::new(PickleValue::Global {
@@ -2391,15 +2380,7 @@ fn try_encode_marker_to_pickle(
             if let Ok(s) = v.cast::<PyString>() {
                 if let Ok(date_str) = s.to_str() {
                     if date_str.len() >= 10 {
-                        let year: u16 = date_str[0..4].parse().map_err(|_| {
-                            CodecError::InvalidData(format!("bad year: {date_str}"))
-                        })?;
-                        let month: u8 = date_str[5..7].parse().map_err(|_| {
-                            CodecError::InvalidData(format!("bad month: {date_str}"))
-                        })?;
-                        let day: u8 = date_str[8..10].parse().map_err(|_| {
-                            CodecError::InvalidData(format!("bad day: {date_str}"))
-                        })?;
+                        let (year, month, day) = known_types::parse_iso_date(date_str)?;
                         let bytes =
                             [(year >> 8) as u8, (year & 0xff) as u8, month, day];
 

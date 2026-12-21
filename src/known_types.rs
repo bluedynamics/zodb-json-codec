@@ -1068,20 +1068,7 @@ fn try_decode_date(val: &Value) -> Result<PickleValue, CodecError> {
         .as_str()
         .ok_or_else(|| CodecError::InvalidData("@date must be a string".into()))?;
 
-    // Parse YYYY-MM-DD
-    if s.len() < 10 {
-        return Err(CodecError::InvalidData(format!("invalid date: {s}")));
-    }
-    let year: u16 = s[0..4]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("invalid year in date: {s}")))?;
-    let month: u8 = s[5..7]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("invalid month in date: {s}")))?;
-    let day: u8 = s[8..10]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("invalid day in date: {s}")))?;
-
+    let (year, month, day) = parse_iso_date(s)?;
     let bytes = vec![(year >> 8) as u8, (year & 0xff) as u8, month, day];
 
     Ok(PickleValue::Reduce {
@@ -1231,7 +1218,33 @@ fn try_decode_uuid(val: &Value) -> Result<PickleValue, CodecError> {
 
 // ===========================================================================
 // ISO 8601 parsing helpers
+//
+// The parsers cut the string at fixed byte offsets. They use `num_at`, never
+// `s[a..b]`: an offset inside a multi-byte character makes that a parse error
+// instead of a panic (#76). A later `&s[b..]` is safe once `num_at(s, a..b)`
+// succeeded, since that proves `b` is a character boundary.
 // ===========================================================================
+
+/// The number at byte range `r` of `s`; `None` if `r` is out of bounds, cuts a
+/// multi-byte character, or does not parse.
+#[inline]
+fn num_at<T: std::str::FromStr>(s: &str, r: std::ops::Range<usize>) -> Option<T> {
+    s.get(r)?.parse().ok()
+}
+
+/// Parse an ISO date string `YYYY-MM-DD` into year, month and day.
+pub fn parse_iso_date(s: &str) -> Result<(u16, u8, u8), CodecError> {
+    if s.len() < 10 {
+        return Err(CodecError::InvalidData(format!("invalid date: {s}")));
+    }
+    let year: u16 = num_at(s, 0..4)
+        .ok_or_else(|| CodecError::InvalidData(format!("invalid year in date: {s}")))?;
+    let month: u8 = num_at(s, 5..7)
+        .ok_or_else(|| CodecError::InvalidData(format!("invalid month in date: {s}")))?;
+    let day: u8 = num_at(s, 8..10)
+        .ok_or_else(|| CodecError::InvalidData(format!("invalid day in date: {s}")))?;
+    Ok((year, month, day))
+}
 
 /// Parse ISO datetime string, returning components and optional offset in seconds.
 pub fn parse_iso_datetime(
@@ -1244,24 +1257,18 @@ pub fn parse_iso_datetime(
         )));
     }
 
-    let year: u16 = s[0..4]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("bad year: {s}")))?;
-    let month: u8 = s[5..7]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("bad month: {s}")))?;
-    let day: u8 = s[8..10]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("bad day: {s}")))?;
-    let hour: u8 = s[11..13]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("bad hour: {s}")))?;
-    let min: u8 = s[14..16]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("bad minute: {s}")))?;
-    let sec: u8 = s[17..19]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("bad second: {s}")))?;
+    let year: u16 =
+        num_at(s, 0..4).ok_or_else(|| CodecError::InvalidData(format!("bad year: {s}")))?;
+    let month: u8 =
+        num_at(s, 5..7).ok_or_else(|| CodecError::InvalidData(format!("bad month: {s}")))?;
+    let day: u8 =
+        num_at(s, 8..10).ok_or_else(|| CodecError::InvalidData(format!("bad day: {s}")))?;
+    let hour: u8 =
+        num_at(s, 11..13).ok_or_else(|| CodecError::InvalidData(format!("bad hour: {s}")))?;
+    let min: u8 =
+        num_at(s, 14..16).ok_or_else(|| CodecError::InvalidData(format!("bad minute: {s}")))?;
+    let sec: u8 =
+        num_at(s, 17..19).ok_or_else(|| CodecError::InvalidData(format!("bad second: {s}")))?;
 
     let rest = &s[19..];
 
@@ -1294,15 +1301,12 @@ pub fn parse_iso_time(s: &str) -> Result<((u8, u8, u8, u32), Option<i64>), Codec
         return Err(CodecError::InvalidData(format!("time too short: {s}")));
     }
 
-    let hour: u8 = s[0..2]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("bad hour: {s}")))?;
-    let min: u8 = s[3..5]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("bad minute: {s}")))?;
-    let sec: u8 = s[6..8]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("bad second: {s}")))?;
+    let hour: u8 =
+        num_at(s, 0..2).ok_or_else(|| CodecError::InvalidData(format!("bad hour: {s}")))?;
+    let min: u8 =
+        num_at(s, 3..5).ok_or_else(|| CodecError::InvalidData(format!("bad minute: {s}")))?;
+    let sec: u8 =
+        num_at(s, 6..8).ok_or_else(|| CodecError::InvalidData(format!("bad second: {s}")))?;
 
     let rest = &s[8..];
 
@@ -1345,12 +1349,10 @@ fn parse_offset_suffix(s: &str) -> Result<Option<i64>, CodecError> {
         return Err(CodecError::InvalidData(format!("bad offset format: {s}")));
     }
 
-    let hours: i64 = rest[0..2]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("bad offset hours: {s}")))?;
-    let minutes: i64 = rest[3..5]
-        .parse()
-        .map_err(|_| CodecError::InvalidData(format!("bad offset minutes: {s}")))?;
+    let hours: i64 = num_at(rest, 0..2)
+        .ok_or_else(|| CodecError::InvalidData(format!("bad offset hours: {s}")))?;
+    let minutes: i64 = num_at(rest, 3..5)
+        .ok_or_else(|| CodecError::InvalidData(format!("bad offset minutes: {s}")))?;
 
     Ok(Some(sign * (hours * 3600 + minutes * 60)))
 }
@@ -1895,5 +1897,43 @@ mod tests {
         let pv = crate::json::json_to_pickle_value(&json).unwrap();
         let json2 = pickle_value_to_json(&pv).unwrap();
         assert_eq!(json, json2);
+    }
+
+    // -- non-ASCII date strings (#76) --
+
+    /// `valid` with its character at `i` replaced by a two-byte 'é', for every
+    /// `i`: each byte offset a parser slices at lands inside the character once.
+    fn with_multibyte_char_at_each_position(valid: &str) -> Vec<String> {
+        (0..valid.len())
+            .map(|i| format!("{}é{}", &valid[..i], &valid[i + 1..]))
+            .collect()
+    }
+
+    #[test]
+    fn test_parse_iso_datetime_multibyte_char_is_an_error() {
+        for s in with_multibyte_char_at_each_position("2025-06-15T12:30:45.123456+05:30") {
+            assert!(parse_iso_datetime(&s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn test_parse_iso_time_multibyte_char_is_an_error() {
+        for s in with_multibyte_char_at_each_position("12:30:45.123456+05:30") {
+            assert!(parse_iso_time(&s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn test_parse_iso_date_multibyte_char_is_an_error() {
+        for s in with_multibyte_char_at_each_position("2025-06-15") {
+            assert!(parse_iso_date(&s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn test_parse_iso_date() {
+        assert_eq!(parse_iso_date("2025-06-15").unwrap(), (2025, 6, 15));
+        assert!(parse_iso_date("2025-06").is_err());
+        assert!(parse_iso_date("2025-xx-15").is_err());
     }
 }
