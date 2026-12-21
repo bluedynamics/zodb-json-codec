@@ -1,5 +1,10 @@
 # Changelog
 
+<!-- The documentation page `docs/sources/reference/changelog.md` includes
+     everything below this marker, so this file is the only changelog. -->
+
+<!-- changelog-start -->
+
 ## 1.8.0 (unreleased)
 
 - `json_to_pickle`, and `dict_to_pickle` and `encode_zodb_record` for values
@@ -48,6 +53,11 @@
   The pages no longer load fonts or scripts from other servers.
 - The documentation, the README and the package description carry the product name Cloudbrine Database Codec.
   The package name stays `zodb-json-codec`.
+- Docs: the changelog page of the documentation site includes this file
+  instead of carrying a copy of it, so the published changelog cannot fall
+  behind again (it still showed 1.6.0 as unreleased); the site's version
+  comes from `Cargo.toml`, and the docs workflow redeploys when `CHANGES.md`
+  or `Cargo.toml` changes, which a release commit does [#63]
 
 ## 1.7.0 (2026-10-01)
 
