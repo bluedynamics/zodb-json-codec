@@ -7,6 +7,14 @@
 
 ## 1.8.0 (unreleased)
 
+- A `@dt`, `@date` or `@time` string with a multi-byte character where the
+  parser cuts the string, as in `{"@time": "défaut 12h"}`, raises
+  `ValueError` like any other malformed date string, in `json_to_pickle`,
+  `dict_to_pickle` and `encode_zodb_record`. It used to raise a Rust panic
+  (`PanicException`), which `except Exception` does not catch. The codec
+  writes only ASCII date strings; application data or JSON edited outside
+  the codec could hit this [#76]
+
 - `json_to_pickle`, and `dict_to_pickle` and `encode_zodb_record` for values
   under `@reduce`, `@items` or `@newobj` (for example the items of an
   `OrderedDict`), keep a dict that has a marker key next to keys of its own as
