@@ -2,6 +2,16 @@
 
 ## 1.8.0 (unreleased)
 
+- `json_to_pickle`, and `dict_to_pickle` and `encode_zodb_record` for values
+  under `@reduce`, `@items` or `@newobj` (for example the items of an
+  `OrderedDict`), keep a dict that has a marker key next to keys of its own as
+  a dict, as the direct dict path already did. They used to read it as the
+  marker (a tuple, `date`, `Decimal`, ...) and drop the other keys, or fail
+  when the marker value did not parse. Multi-key markers are only `@cls` with
+  its companions and `@dt`/`@time` with `@tz`, the forms the codec writes, so
+  `json_to_pickle` now also reads `{"@dt": <not a string>, "@tz": ...}` and an
+  object with `@cls` and more than five keys as a dict [#74]
+
 - `pytz.utc` on a `datetime` or `time` round-trips as `pytz.utc`; it used to
   come back as `datetime.timezone.utc`, which compares equal but has no
   `.zone`, `.localize()` or `.normalize()`. The JSON keeps the `+00:00` in

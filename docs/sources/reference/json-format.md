@@ -397,9 +397,12 @@ order:
 **Multi-key markers:**
 
 `@cls` + `@s` (instance with BTree detection; `@items`, `@appends` and
-`@newobj` ride along), `@dt` + `@tz` (timezone-aware datetime)
+`@newobj` ride along), `@dt` + `@tz` (timezone-aware datetime),
+`@time` + `@tz` (timezone-aware time)
 
-**Fallback:** Plain JSON object becomes a Python dict.
+**Fallback:** Any other JSON object becomes a Python dict, also one with
+`@`-prefixed keys: a marker key next to keys of its own is not a marker.
+The JSON reader and the Python-dict readers apply the same rule.
 
 ## Backward Compatibility
 

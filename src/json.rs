@@ -690,201 +690,17 @@ pub fn json_to_pickle_value(val: &Value) -> Result<PickleValue, CodecError> {
             Ok(PickleValue::List(items?))
         }
         Value::Object(map) => {
-            // Check for our special type markers
-            if let Some(v) = map.get("@t") {
-                // Tuple
-                if let Value::Array(arr) = v {
-                    let items: Result<Vec<PickleValue>, _> =
-                        arr.iter().map(json_to_pickle_value).collect();
-                    return Ok(PickleValue::Tuple(items?));
-                }
-            }
-            if let Some(v) = map.get("@b") {
-                // Bytes
-                if let Value::String(s) = v {
-                    let bytes = BASE64
-                        .decode(s)
-                        .map_err(|e| CodecError::Json(format!("base64 decode: {e}")))?;
-                    return Ok(PickleValue::Bytes(bytes));
-                }
-            }
-            if let Some(v) = map.get("@bi") {
-                // BigInt
-                if let Value::String(s) = v {
-                    let bi: num_bigint::BigInt = s
-                        .parse()
-                        .map_err(|e| CodecError::Json(format!("bigint parse: {e}")))?;
-                    return Ok(PickleValue::BigInt(bi));
-                }
-            }
-            if let Some(v) = map.get("@d") {
-                // Dict with non-string keys
-                if let Value::Array(arr) = v {
-                    let mut pairs = Vec::new();
-                    for pair in arr {
-                        if let Value::Array(kv) = pair {
-                            if kv.len() == 2 {
-                                let k = json_to_pickle_value(&kv[0])?;
-                                let v = json_to_pickle_value(&kv[1])?;
-                                pairs.push((k, v));
-                            }
-                        }
-                    }
-                    return Ok(PickleValue::Dict(pairs));
-                }
-            }
-            if let Some(v) = map.get("@set") {
-                if let Value::Array(arr) = v {
-                    let items: Result<Vec<PickleValue>, _> =
-                        arr.iter().map(json_to_pickle_value).collect();
-                    return Ok(PickleValue::Set(items?));
-                }
-            }
-            if let Some(v) = map.get("@fset") {
-                if let Value::Array(arr) = v {
-                    let items: Result<Vec<PickleValue>, _> =
-                        arr.iter().map(json_to_pickle_value).collect();
-                    return Ok(PickleValue::FrozenSet(items?));
-                }
-            }
-            if let Some(v) = map.get("@ref") {
-                let inner = json_to_pickle_value(v)?;
-                return Ok(PickleValue::PersistentRef(Box::new(inner)));
-            }
-            if let Some(v) = map.get("@pkl") {
-                if let Value::String(s) = v {
-                    let bytes = BASE64
-                        .decode(s)
-                        .map_err(|e| CodecError::Json(format!("base64 decode: {e}")))?;
-                    return Ok(PickleValue::RawPickle(bytes));
-                }
-            }
-            if let (1, Some(Value::String(b64))) = (map.len(), map.get("@ns")) {
-                // String with NUL bytes, base64-encoded by the PG decode paths
-                return Ok(PickleValue::String(decode_ns_marker(b64)?));
-            }
-            // Check for known typed markers (@dt, @date, @time, @td, @dec, @uuid)
-            if let Some(pv) =
-                known_types::try_typed_json_to_pickle_value(map, &json_to_pickle_value)?
-            {
+            // Marker Priority (json-format.md): one key can be any single-key
+            // marker; two to five keys are a marker only as the @cls family or
+            // as @dt/@time with @tz. Any other object is a plain dict, whatever
+            // its keys, as on the dict readers (#74).
+            let marker = match map.len() {
+                1 => single_key_marker_to_pickle_value(map)?,
+                2..=5 => multi_key_marker_to_pickle_value(map)?,
+                _ => None,
+            };
+            if let Some(pv) = marker {
                 return Ok(pv);
-            }
-            // Check for instance: has both @cls and @s
-            if let (Some(v), 1) = (map.get("@inst"), map.len()) {
-                return Ok(PickleValue::Instance(Box::new(InstanceData {
-                    module: String::new(),
-                    name: String::new(),
-                    state: Box::new(json_to_pickle_value(v)?),
-                    dict_items: None,
-                    list_items: None,
-                    newobj: true,
-                })));
-            }
-            if map.contains_key("@cls") && map.contains_key("@s") {
-                if let Some(Value::Array(cls)) = map.get("@cls") {
-                    if cls.len() == 2 {
-                        let module = cls[0].as_str().unwrap_or("").to_string();
-                        let name = cls[1].as_str().unwrap_or("").to_string();
-                        let state_json = map.get("@s").unwrap();
-                        // Use BTree-specific state decoding if applicable
-                        let state =
-                            if let Some(info) = btrees::classify_btree(&module, &name) {
-                                btrees::json_to_btree_state(
-                                    &info,
-                                    state_json,
-                                    &json_to_pickle_value,
-                                )?
-                            } else {
-                                json_to_pickle_value(state_json)?
-                            };
-                        let dict_items = if let Some(Value::Array(items_arr)) = map.get("@items") {
-                            let mut pairs = Vec::new();
-                            for pair in items_arr {
-                                if let Value::Array(kv) = pair {
-                                    if kv.len() == 2 {
-                                        let k = json_to_pickle_value(&kv[0])?;
-                                        let v = json_to_pickle_value(&kv[1])?;
-                                        pairs.push((k, v));
-                                    }
-                                }
-                            }
-                            Some(Box::new(pairs))
-                        } else {
-                            None
-                        };
-                        let list_items = if let Some(Value::Array(appends_arr)) = map.get("@appends") {
-                            let items: Result<Vec<PickleValue>, _> =
-                                appends_arr.iter().map(json_to_pickle_value).collect();
-                            Some(Box::new(items?))
-                        } else {
-                            None
-                        };
-                        return Ok(PickleValue::Instance(Box::new(InstanceData {
-                            module,
-                            name,
-                            state: Box::new(state),
-                            dict_items,
-                            list_items,
-                            newobj: !matches!(map.get("@newobj"), Some(Value::Bool(false))),
-                        })));
-                    }
-                }
-            }
-            // Check for standalone @cls (Global reference)
-            if let Some(Value::Array(cls)) = map.get("@cls") {
-                if cls.len() == 2 && !map.contains_key("@s") {
-                    if ["@items", "@appends", "@newobj"].iter().any(|k| map.contains_key(*k)) {
-                        return Err(CodecError::InvalidData(
-                            "@items/@appends/@newobj require an instance state (@s)".to_string(),
-                        ));
-                    }
-                    let module = cls[0].as_str().unwrap_or("").to_string();
-                    let name = cls[1].as_str().unwrap_or("").to_string();
-                    return Ok(PickleValue::Global { module, name });
-                }
-            }
-            if let Some(v) = map.get("@reduce") {
-                if let Value::Object(reduce_map) = v {
-                    let callable =
-                        json_to_pickle_value(reduce_map.get("callable").unwrap_or(&Value::Null))?;
-                    let args =
-                        json_to_pickle_value(reduce_map.get("args").unwrap_or(&Value::Null))?;
-                    let dict_items = if let Some(Value::Array(items_arr)) = reduce_map.get("items") {
-                        let mut pairs = Vec::new();
-                        for pair in items_arr {
-                            if let Value::Array(kv) = pair {
-                                if kv.len() == 2 {
-                                    let k = json_to_pickle_value(&kv[0])?;
-                                    let v = json_to_pickle_value(&kv[1])?;
-                                    pairs.push((k, v));
-                                }
-                            }
-                        }
-                        Some(Box::new(pairs))
-                    } else {
-                        None
-                    };
-                    let list_items = if let Some(Value::Array(appends_arr)) = reduce_map.get("appends") {
-                        let items: Result<Vec<PickleValue>, _> =
-                            appends_arr.iter().map(json_to_pickle_value).collect();
-                        Some(Box::new(items?))
-                    } else {
-                        None
-                    };
-                    let newobj = matches!(reduce_map.get("newobj"), Some(Value::Bool(true)));
-                    let state = match reduce_map.get("state") {
-                        Some(v) => Some(Box::new(json_to_pickle_value(v)?)),
-                        None => None,
-                    };
-                    return Ok(PickleValue::Reduce {
-                        callable: Box::new(callable),
-                        args: Box::new(args),
-                        dict_items,
-                        list_items,
-                        newobj,
-                        state,
-                    });
-                }
             }
             // Regular dict with string keys ("@ns:<base64>" keys carry NUL bytes)
             let mut pairs = Vec::new();
@@ -897,10 +713,203 @@ pub fn json_to_pickle_value(val: &Value) -> Result<PickleValue, CodecError> {
     }
 }
 
+/// The marker a one-key object stands for, or `None` for a plain dict.
+fn single_key_marker_to_pickle_value(
+    map: &Map<String, Value>,
+) -> Result<Option<PickleValue>, CodecError> {
+    let Some((key, v)) = map.iter().next() else {
+        return Ok(None);
+    };
+    let pv = match (key.as_str(), v) {
+        ("@t", Value::Array(arr)) => PickleValue::Tuple(json_array_to_pickle_values(arr)?),
+        ("@b", Value::String(s)) => PickleValue::Bytes(decode_base64(s)?),
+        ("@bi", Value::String(s)) => PickleValue::BigInt(
+            s.parse::<num_bigint::BigInt>()
+                .map_err(|e| CodecError::Json(format!("bigint parse: {e}")))?,
+        ),
+        // Dict with non-string keys
+        ("@d", Value::Array(arr)) => PickleValue::Dict(json_pairs_to_pickle_values(arr)?),
+        ("@set", Value::Array(arr)) => PickleValue::Set(json_array_to_pickle_values(arr)?),
+        ("@fset", Value::Array(arr)) => {
+            PickleValue::FrozenSet(json_array_to_pickle_values(arr)?)
+        }
+        ("@ref", v) => PickleValue::PersistentRef(Box::new(json_to_pickle_value(v)?)),
+        ("@pkl", Value::String(s)) => PickleValue::RawPickle(decode_base64(s)?),
+        // String with NUL bytes, base64-encoded by the PG decode paths
+        ("@ns", Value::String(b64)) => PickleValue::String(decode_ns_marker(b64)?),
+        ("@inst", v) => PickleValue::Instance(Box::new(InstanceData {
+            module: String::new(),
+            name: String::new(),
+            state: Box::new(json_to_pickle_value(v)?),
+            dict_items: None,
+            list_items: None,
+            newobj: true,
+        })),
+        ("@cls", _) => return cls_marker_to_pickle_value(map),
+        ("@reduce", Value::Object(reduce_map)) => reduce_json_to_pickle_value(reduce_map)?,
+        ("@dt" | "@date" | "@time" | "@td" | "@dec" | "@uuid", _) => {
+            return known_types::try_typed_json_to_pickle_value(map, &json_to_pickle_value);
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(pv))
+}
+
+/// The marker a two- to five-key object stands for: the `@cls` family, or
+/// `@dt`/`@time` with `@tz`. `None` for every other object, which is a plain
+/// dict whatever its keys (#74).
+fn multi_key_marker_to_pickle_value(
+    map: &Map<String, Value>,
+) -> Result<Option<PickleValue>, CodecError> {
+    if map.contains_key("@cls") {
+        return cls_marker_to_pickle_value(map);
+    }
+    known_types::try_zoned_json_to_pickle_value(map, &json_to_pickle_value)
+}
+
+/// `@cls` with `@s` is an instance (`@items`, `@appends` and `@newobj` ride
+/// along); `@cls` without `@s` is a class reference. `None` if `@cls` is not a
+/// module/name pair.
+fn cls_marker_to_pickle_value(
+    map: &Map<String, Value>,
+) -> Result<Option<PickleValue>, CodecError> {
+    let Some(Value::Array(cls)) = map.get("@cls") else {
+        return Ok(None);
+    };
+    if cls.len() != 2 {
+        return Ok(None);
+    }
+    let module = cls[0].as_str().unwrap_or("").to_string();
+    let name = cls[1].as_str().unwrap_or("").to_string();
+    let Some(state_json) = map.get("@s") else {
+        if ["@items", "@appends", "@newobj"].iter().any(|k| map.contains_key(*k)) {
+            return Err(CodecError::InvalidData(
+                "@items/@appends/@newobj require an instance state (@s)".to_string(),
+            ));
+        }
+        return Ok(Some(PickleValue::Global { module, name }));
+    };
+    // Use BTree-specific state decoding if applicable
+    let state = if let Some(info) = btrees::classify_btree(&module, &name) {
+        btrees::json_to_btree_state(&info, state_json, &json_to_pickle_value)?
+    } else {
+        json_to_pickle_value(state_json)?
+    };
+    let dict_items = match map.get("@items") {
+        Some(Value::Array(items_arr)) => Some(Box::new(json_pairs_to_pickle_values(items_arr)?)),
+        _ => None,
+    };
+    let list_items = match map.get("@appends") {
+        Some(Value::Array(appends_arr)) => {
+            Some(Box::new(json_array_to_pickle_values(appends_arr)?))
+        }
+        _ => None,
+    };
+    Ok(Some(PickleValue::Instance(Box::new(InstanceData {
+        module,
+        name,
+        state: Box::new(state),
+        dict_items,
+        list_items,
+        newobj: !matches!(map.get("@newobj"), Some(Value::Bool(false))),
+    }))))
+}
+
+/// The content of a `@reduce` marker.
+fn reduce_json_to_pickle_value(reduce_map: &Map<String, Value>) -> Result<PickleValue, CodecError> {
+    let callable = json_to_pickle_value(reduce_map.get("callable").unwrap_or(&Value::Null))?;
+    let args = json_to_pickle_value(reduce_map.get("args").unwrap_or(&Value::Null))?;
+    let dict_items = match reduce_map.get("items") {
+        Some(Value::Array(items_arr)) => Some(Box::new(json_pairs_to_pickle_values(items_arr)?)),
+        _ => None,
+    };
+    let list_items = match reduce_map.get("appends") {
+        Some(Value::Array(appends_arr)) => {
+            Some(Box::new(json_array_to_pickle_values(appends_arr)?))
+        }
+        _ => None,
+    };
+    let newobj = matches!(reduce_map.get("newobj"), Some(Value::Bool(true)));
+    let state = match reduce_map.get("state") {
+        Some(v) => Some(Box::new(json_to_pickle_value(v)?)),
+        None => None,
+    };
+    Ok(PickleValue::Reduce {
+        callable: Box::new(callable),
+        args: Box::new(args),
+        dict_items,
+        list_items,
+        newobj,
+        state,
+    })
+}
+
+fn json_array_to_pickle_values(arr: &[Value]) -> Result<Vec<PickleValue>, CodecError> {
+    arr.iter().map(json_to_pickle_value).collect()
+}
+
+/// `[[key, value], ...]`; entries that are not two-element arrays are skipped.
+fn json_pairs_to_pickle_values(
+    arr: &[Value],
+) -> Result<Vec<(PickleValue, PickleValue)>, CodecError> {
+    let mut pairs = Vec::with_capacity(arr.len());
+    for pair in arr {
+        if let Value::Array(kv) = pair {
+            if kv.len() == 2 {
+                pairs.push((json_to_pickle_value(&kv[0])?, json_to_pickle_value(&kv[1])?));
+            }
+        }
+    }
+    Ok(pairs)
+}
+
+fn decode_base64(s: &str) -> Result<Vec<u8>, CodecError> {
+    BASE64
+        .decode(s)
+        .map_err(|e| CodecError::Json(format!("base64 decode: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::InstanceData;
+
+    #[test]
+    fn test_marker_key_next_to_other_keys_is_a_plain_dict() {
+        // Multi-key objects are markers only as the @cls family or as
+        // @dt/@time with @tz (#74).
+        for json in [
+            json!({"@t": [1, 2], "note": "keep me"}),
+            json!({"@date": "2025-01-01", "note": "keep me"}),
+            json!({"@date": "not a date", "note": "keep me"}),
+            json!({"@ref": "0000000000000001", "@b": "AAE="}),
+            json!({"@dt": 5, "@tz": {"zoneinfo": "Europe/Zurich"}}),
+            json!({"@date": "2025-01-01", "@tz": {"zoneinfo": "Europe/Zurich"}}),
+            json!({"@cls": ["m", "C"], "@s": {}, "a": 1, "b": 2, "c": 3, "d": 4}),
+        ] {
+            let pv = json_to_pickle_value(&json).unwrap();
+            let keys = json.as_object().unwrap().len();
+            assert!(
+                matches!(&pv, PickleValue::Dict(pairs) if pairs.len() == keys),
+                "{json} decoded to {pv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_zoned_pair_is_a_marker() {
+        for (json, type_name) in [
+            (json!({"@dt": "2025-01-01T00:00:00", "@tz": {"zoneinfo": "Europe/Zurich"}}), "datetime"),
+            (json!({"@time": "12:30:00", "@tz": {"zoneinfo": "Europe/Zurich"}}), "time"),
+        ] {
+            let pv = json_to_pickle_value(&json).unwrap();
+            assert!(
+                matches!(&pv, PickleValue::Reduce { callable, .. }
+                    if matches!(callable.as_ref(), PickleValue::Global { name, .. } if name == type_name)),
+                "{json} decoded to {pv:?}"
+            );
+        }
+    }
 
     #[test]
     fn test_roundtrip_none() {
