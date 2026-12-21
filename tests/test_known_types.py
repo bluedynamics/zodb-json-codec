@@ -14,8 +14,30 @@ from decimal import Decimal
 import json
 import pickle
 import pytest
+import pytz
 import uuid
 import zodb_json_codec
+import zoneinfo
+
+
+def roundtrip_via_json(value):
+    data = pickle.dumps(value, protocol=3)
+    return pickle.loads(
+        zodb_json_codec.json_to_pickle(zodb_json_codec.pickle_to_json(data))
+    )
+
+
+def roundtrip_via_dict(value):
+    data = pickle.dumps(value, protocol=3)
+    return pickle.loads(
+        zodb_json_codec.dict_to_pickle(zodb_json_codec.pickle_to_dict(data))
+    )
+
+
+ROUNDTRIPS = [
+    pytest.param(roundtrip_via_json, id="json"),
+    pytest.param(roundtrip_via_dict, id="dict"),
+]
 
 
 class TestDatetime:
@@ -100,16 +122,12 @@ class TestDatetime:
         assert restored == dt
 
     def test_tz_pytz_utc(self):
-        import pytz
-
         dt = datetime(2025, 1, 1, tzinfo=pytz.utc)
         data = pickle.dumps(dt, protocol=3)
         result = json.loads(zodb_json_codec.pickle_to_json(data))
         assert result == {"@dt": "2025-01-01T00:00:00+00:00"}
 
     def test_roundtrip_tz_pytz_utc(self):
-        import pytz
-
         dt = datetime(2025, 1, 1, tzinfo=pytz.utc)
         data = pickle.dumps(dt, protocol=3)
         json_str = zodb_json_codec.pickle_to_json(data)
@@ -118,8 +136,6 @@ class TestDatetime:
         assert restored == dt
 
     def test_tz_pytz_named(self):
-        import pytz
-
         tz = pytz.timezone("US/Eastern")
         dt = tz.localize(datetime(2025, 1, 1))
         data = pickle.dumps(dt, protocol=3)
@@ -128,19 +144,14 @@ class TestDatetime:
         assert "@tz" in result
         assert result["@tz"]["name"] == "US/Eastern"
 
-    def test_roundtrip_tz_pytz_named(self):
-        import pytz
-
-        tz = pytz.timezone("US/Eastern")
-        dt = tz.localize(datetime(2025, 1, 1))
-        data = pickle.dumps(dt, protocol=3)
-        json_str = zodb_json_codec.pickle_to_json(data)
-        restored = pickle.loads(zodb_json_codec.json_to_pickle(json_str))
+    @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
+    def test_roundtrip_tz_pytz_named(self, roundtrip):
+        dt = pytz.timezone("US/Eastern").localize(datetime(2025, 1, 1))
+        restored = roundtrip(dt)
         assert restored == dt
+        assert restored.tzinfo is dt.tzinfo, f"tzinfo came back as {restored.tzinfo!r}"
 
     def test_tz_zoneinfo(self):
-        import zoneinfo
-
         dt = datetime(2025, 1, 1, tzinfo=zoneinfo.ZoneInfo("US/Eastern"))
         data = pickle.dumps(dt, protocol=3)
         result = json.loads(zodb_json_codec.pickle_to_json(data))
@@ -148,14 +159,17 @@ class TestDatetime:
         assert "@tz" in result
         assert result["@tz"]["zoneinfo"] == "US/Eastern"
 
-    def test_roundtrip_tz_zoneinfo(self):
-        import zoneinfo
-
+    @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
+    def test_roundtrip_tz_zoneinfo(self, roundtrip):
         dt = datetime(2025, 1, 1, tzinfo=zoneinfo.ZoneInfo("US/Eastern"))
-        data = pickle.dumps(dt, protocol=3)
-        json_str = zodb_json_codec.pickle_to_json(data)
-        restored = pickle.loads(zodb_json_codec.json_to_pickle(json_str))
+        restored = roundtrip(dt)
         assert restored == dt
+        assert restored.tzinfo is dt.tzinfo, f"tzinfo came back as {restored.tzinfo!r}"
+
+    @pytest.mark.parametrize("value", ["2025-01-01T00:00:00", "draft"])
+    def test_dict_with_dt_and_a_key_other_than_tz_stays_a_dict(self, value):
+        data = {"@dt": value, "note": "keep me"}
+        assert pickle.loads(zodb_json_codec.dict_to_pickle(data)) == data
 
 
 class TestDate:
@@ -213,6 +227,21 @@ class TestTime:
         data = pickle.dumps(t, protocol=3)
         json_str = zodb_json_codec.pickle_to_json(data)
         restored = pickle.loads(zodb_json_codec.json_to_pickle(json_str))
+        assert restored == t
+
+    @pytest.mark.parametrize("roundtrip", ROUNDTRIPS)
+    @pytest.mark.parametrize(
+        "tzinfo",
+        [
+            pytest.param(pytz.timezone("Europe/Zurich"), id="pytz"),
+            pytest.param(zoneinfo.ZoneInfo("Europe/Zurich"), id="zoneinfo"),
+        ],
+    )
+    def test_roundtrip_named_tz(self, tzinfo, roundtrip):
+        t = time(12, 30, tzinfo=tzinfo)
+        restored = roundtrip(t)
+        assert isinstance(restored, time), f"came back as {restored!r}"
+        assert restored.tzinfo is tzinfo, f"tzinfo came back as {restored.tzinfo!r}"
         assert restored == t
 
 
