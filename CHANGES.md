@@ -5,7 +5,7 @@
 
 <!-- changelog-start -->
 
-## 1.8.0 (unreleased)
+## 1.8.0 (2026-12-21)
 
 - A `@dt`, `@date` or `@time` string with a multi-byte character where the
   parser cuts the string, as in `{"@time": "défaut 12h"}`, raises
