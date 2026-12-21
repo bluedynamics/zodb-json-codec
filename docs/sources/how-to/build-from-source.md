@@ -8,7 +8,9 @@
 - **Python 3.12+** -- with a virtual environment active
 - **maturin** -- the Rust/Python build tool
 - **C compiler** -- gcc or clang (MSVC on Windows); the Rust-side allocator
-  [mimalloc](https://github.com/microsoft/mimalloc) is compiled from C
+  [mimalloc](https://github.com/microsoft/mimalloc) is compiled from C.
+  The cargo feature `mimalloc` is on by default;
+  `maturin develop --no-default-features` builds with the system allocator instead.
 
 Install maturin:
 

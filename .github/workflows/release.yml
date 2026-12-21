@@ -113,7 +113,11 @@ jobs:
           python -m venv .pgo-venv
           source .pgo-venv/bin/activate
           pip install maturin ZODB BTrees
-          RUSTFLAGS="-Cprofile-generate=/tmp/pgo-data" maturin develop --release
+          # Profile without mimalloc: since rustc 1.99 the instrumented binary with
+          # it segfaults at exit on macOS, in the LLVM runtime's value-profile
+          # writer (#79). The wheels below keep the default features, mimalloc
+          # included; the allocator is C and not instrumented either way.
+          RUSTFLAGS="-Cprofile-generate=/tmp/pgo-data" maturin develop --release --no-default-features
           gunzip -k benchmarks/bench_data/Data.fs.gz
           python benchmarks/bench.py filestorage benchmarks/bench_data/Data.fs
           python benchmarks/bench.py synthetic --iterations 2000

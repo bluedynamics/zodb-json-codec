@@ -7,6 +7,13 @@
 
 ## 1.8.0 (2026-12-21)
 
+- The release workflow builds the macOS wheels again. Since rustc 1.99 the
+  PGO-instrumented build segfaulted at exit on macOS in the LLVM runtime's
+  value-profile writer when mimalloc was the global allocator, which failed
+  every macOS release job since 2026-10-25 and blocked the first 1.8.0
+  upload. mimalloc is now the cargo feature `mimalloc`, on by default; the
+  macOS profiling build turns it off, and the wheels keep it [#79]
+
 - A `@dt`, `@date` or `@time` string with a multi-byte character where the
   parser cuts the string, as in `{"@time": "défaut 12h"}`, raises
   `ValueError` like any other malformed date string, in `json_to_pickle`,
